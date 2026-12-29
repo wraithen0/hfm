@@ -1,10 +1,11 @@
 """MCP server exposing hfm operations to agents.
 
 Run with `hfm mcp` (stdio transport). Safety rails:
+  --account ALIAS / -a ALIAS         -> restrict discovery and calls to one alias
   --read-only / HFM_READ_ONLY=1      -> only read tools are registered
   HFM_ALLOW_DESTRUCTIVE=1 or
   allow_destructive=true in config   -> enables the delete_repo tool
-Every tool call is appended to ~/.config/hfm/audit.log.
+Account-backed operations are logged to ~/.config/hfm/audit.log.
 """
 
 import json
@@ -14,11 +15,29 @@ from . import accounts, config, hub
 from .minimal_mcp import MCPServer
 
 
-def build_server(read_only: bool | None = None) -> MCPServer:
+def build_server(read_only: bool | None = None, *, account: str | None = None) -> MCPServer:
     if read_only is None:
         read_only = os.environ.get("HFM_READ_ONLY") == "1"
     cfg = config.load_config()
     allow_destructive = cfg.get("allow_destructive") or os.environ.get("HFM_ALLOW_DESTRUCTIVE") == "1"
+
+    scope = account
+    account_schema: dict[str, object] = {"type": "string", "description": "Account alias (optional)"}
+    if scope is not None:
+        if not scope.strip() or scope not in config.load_tokens():
+            raise accounts.AuthError("Choose a linked account alias. See `hfm account list`.")
+        account_schema["enum"] = [scope]
+
+    def _client(requested: str | None):
+        if scope is None:
+            return accounts.get_client(requested)
+        if requested is not None and requested != scope:
+            raise PermissionError("Account not allowed by this MCP server.")
+        try:
+            return accounts.get_client(scope)
+        except accounts.AuthError:
+            # The normal resolver lists other aliases if the selected one was unlinked.
+            raise PermissionError("The selected MCP account is unavailable.") from None
 
     mcp = MCPServer("hfm")
 
@@ -31,6 +50,8 @@ def build_server(read_only: bool | None = None) -> MCPServer:
         params_schema={"type": "object", "properties": {}},
     )
     def list_accounts() -> str:
+        if scope is not None:
+            return scope if scope in config.load_tokens() else "No accounts linked."
         return ", ".join(accounts.list_accounts()) or "No accounts linked."
 
     @mcp.tool(
@@ -38,11 +59,11 @@ def build_server(read_only: bool | None = None) -> MCPServer:
         "Show the HF identity behind an account (username, orgs).",
         params_schema={
             "type": "object",
-            "properties": {"account": {"type": "string", "description": "Account alias (optional)"}},
+            "properties": {"account": account_schema},
         },
     )
-    def whoami(account: str = None) -> str:
-        name, client = accounts.get_client(account)
+    def whoami(account: str | None = None) -> str:
+        name, client = _client(account)
         _audited("whoami", name, {})
         return json.dumps(hub.whoami(client))
 
@@ -52,13 +73,13 @@ def build_server(read_only: bool | None = None) -> MCPServer:
         params_schema={
             "type": "object",
             "properties": {
-                "account": {"type": "string", "description": "Account alias (optional)"},
+                "account": account_schema,
                 "repo_type": {"type": "string", "description": "model, dataset, or space"},
             },
         },
     )
-    def list_repos(account: str = None, repo_type: str = "model") -> str:
-        name, client = accounts.get_client(account)
+    def list_repos(account: str | None = None, repo_type: str = "model") -> str:
+        name, client = _client(account)
         _audited("list_repos", name, {"repo_type": repo_type})
         return json.dumps(hub.list_repos(client, repo_type), indent=2)
 
@@ -69,14 +90,14 @@ def build_server(read_only: bool | None = None) -> MCPServer:
             "type": "object",
             "properties": {
                 "repo_id": {"type": "string", "description": "Repository ID (e.g. user/repo)"},
-                "account": {"type": "string", "description": "Account alias (optional)"},
+                "account": account_schema,
                 "repo_type": {"type": "string", "description": "model, dataset, or space"},
             },
             "required": ["repo_id"],
         },
     )
-    def repo_info(repo_id: str, account: str = None, repo_type: str = "model") -> str:
-        name, client = accounts.get_client(account)
+    def repo_info(repo_id: str, account: str | None = None, repo_type: str = "model") -> str:
+        name, client = _client(account)
         _audited("repo_info", name, {"repo_id": repo_id, "repo_type": repo_type})
         return json.dumps(hub.repo_info(client, repo_id, repo_type), indent=2)
 
@@ -88,15 +109,15 @@ def build_server(read_only: bool | None = None) -> MCPServer:
                 "type": "object",
                 "properties": {
                     "repo_id": {"type": "string"},
-                    "account": {"type": "string"},
+                    "account": account_schema,
                     "repo_type": {"type": "string"},
                     "private": {"type": "boolean"},
                 },
                 "required": ["repo_id"],
             },
         )
-        def create_repo(repo_id: str, account: str = None, repo_type: str = "model", private: bool = True) -> str:
-            name, client = accounts.get_client(account)
+        def create_repo(repo_id: str, account: str | None = None, repo_type: str = "model", private: bool = True) -> str:
+            name, client = _client(account)
             _audited("create_repo", name, {"repo_id": repo_id, "repo_type": repo_type, "private": private})
             return hub.create_repo(client, repo_id, repo_type, private)
 
@@ -109,14 +130,16 @@ def build_server(read_only: bool | None = None) -> MCPServer:
                     "repo_id": {"type": "string"},
                     "local_path": {"type": "string"},
                     "path_in_repo": {"type": "string"},
-                    "account": {"type": "string"},
+                    "account": account_schema,
                     "repo_type": {"type": "string"},
                 },
                 "required": ["repo_id", "local_path", "path_in_repo"],
             },
         )
-        def upload_file(repo_id: str, local_path: str, path_in_repo: str, account: str = None, repo_type: str = "model") -> str:
-            name, client = accounts.get_client(account)
+        def upload_file(
+            repo_id: str, local_path: str, path_in_repo: str, account: str | None = None, repo_type: str = "model"
+        ) -> str:
+            name, client = _client(account)
             _audited("upload_file", name, {"repo_id": repo_id, "local_path": local_path, "path_in_repo": path_in_repo})
             return hub.upload_file(client, repo_id, local_path, path_in_repo, repo_type)
 
@@ -128,14 +151,14 @@ def build_server(read_only: bool | None = None) -> MCPServer:
                 "properties": {
                     "repo_id": {"type": "string"},
                     "folder_path": {"type": "string"},
-                    "account": {"type": "string"},
+                    "account": account_schema,
                     "repo_type": {"type": "string"},
                 },
                 "required": ["repo_id", "folder_path"],
             },
         )
-        def upload_folder(repo_id: str, folder_path: str, account: str = None, repo_type: str = "model") -> str:
-            name, client = accounts.get_client(account)
+        def upload_folder(repo_id: str, folder_path: str, account: str | None = None, repo_type: str = "model") -> str:
+            name, client = _client(account)
             _audited("upload_folder", name, {"repo_id": repo_id, "folder_path": folder_path})
             return hub.upload_folder(client, repo_id, folder_path, repo_type)
 
@@ -147,14 +170,16 @@ def build_server(read_only: bool | None = None) -> MCPServer:
                 "properties": {
                     "repo_id": {"type": "string"},
                     "local_dir": {"type": "string"},
-                    "account": {"type": "string"},
+                    "account": account_schema,
                     "repo_type": {"type": "string"},
                 },
                 "required": ["repo_id"],
             },
         )
-        def download_repo(repo_id: str, local_dir: str = None, account: str = None, repo_type: str = "model") -> str:
-            name, client = accounts.get_client(account)
+        def download_repo(
+            repo_id: str, local_dir: str | None = None, account: str | None = None, repo_type: str = "model"
+        ) -> str:
+            name, client = _client(account)
             _audited("download_repo", name, {"repo_id": repo_id, "local_dir": local_dir})
             return hub.download_repo(client, repo_id, repo_type, local_dir)
 
@@ -167,13 +192,13 @@ def build_server(read_only: bool | None = None) -> MCPServer:
                     "repo_id": {"type": "string"},
                     "key": {"type": "string"},
                     "value": {"type": "string"},
-                    "account": {"type": "string"},
+                    "account": account_schema,
                 },
                 "required": ["repo_id", "key", "value"],
             },
         )
-        def set_space_secret(repo_id: str, key: str, value: str, account: str = None) -> str:
-            name, client = accounts.get_client(account)
+        def set_space_secret(repo_id: str, key: str, value: str, account: str | None = None) -> str:
+            name, client = _client(account)
             _audited("set_space_secret", name, {"repo_id": repo_id, "key": key})
             return hub.set_space_secret(client, repo_id, key, value)
 
@@ -185,14 +210,14 @@ def build_server(read_only: bool | None = None) -> MCPServer:
                     "type": "object",
                     "properties": {
                         "repo_id": {"type": "string"},
-                        "account": {"type": "string"},
+                        "account": account_schema,
                         "repo_type": {"type": "string"},
                     },
                     "required": ["repo_id"],
                 },
             )
-            def delete_repo(repo_id: str, account: str = None, repo_type: str = "model") -> str:
-                name, client = accounts.get_client(account)
+            def delete_repo(repo_id: str, account: str | None = None, repo_type: str = "model") -> str:
+                name, client = _client(account)
                 _audited("delete_repo", name, {"repo_id": repo_id, "repo_type": repo_type})
                 return hub.delete_repo(client, repo_id, repo_type)
 

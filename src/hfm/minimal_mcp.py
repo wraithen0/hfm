@@ -75,6 +75,8 @@ class MCPServer:
             else:
                 text = json.dumps(result, indent=2, default=str)
             return {"content": [{"type": "text", "text": text}]}
+        except PermissionError as e:
+            return {"content": [{"type": "text", "text": str(e)}], "isError": True}
         except Exception as e:
             return {
                 "content": [{"type": "text", f"text": f"Error: {e}\n{traceback.format_exc()}"}],

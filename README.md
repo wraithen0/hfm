@@ -16,13 +16,13 @@ Use the [official `hf` CLI](https://huggingface.co/docs/huggingface_hub/en/guide
 Use Python 3.10 or newer. With [uv](https://docs.astral.sh/uv/), run it once without a permanent install:
 
 ```sh
-uvx hfm@0.1.2 account list
+uvx --from https://github.com/wraithen0/hfm/releases/download/v0.1.3/hfm-0.1.3-py3-none-any.whl hfm account list
 ```
 
 For a standalone command, use [pipx](https://pipx.pypa.io/stable/installation/):
 
 ```sh
-pipx install hfm==0.1.2
+pipx install https://github.com/wraithen0/hfm/releases/download/v0.1.3/hfm-0.1.3-py3-none-any.whl
 hfm account list
 hfm repos list --help
 ```
@@ -79,18 +79,29 @@ hfm repos move old-id new-id                  # rename / transfer
 Run the MCP server over stdio:
 
 ```sh
-hfm mcp                    # full mode
-hfm mcp --read-only        # only read tools exposed
+hfm mcp                          # full mode, all linked accounts
+hfm mcp --read-only              # read tools, all linked accounts
+hfm mcp --read-only -a personal  # read tools, personal only
 ```
 
-Add to an MCP client (e.g. Claude Desktop / any stdio-capable client):
+### Restrict an agent to one account (0.1.3+)
+
+Link `personal` first. Start the server with `-a personal` (or `--account personal`) even if your CLI default is `work`. This does not change that default.
+
+- `list_accounts` returns only `personal`. Omit `account` on a tool call to use it automatically.
+- Explicitly requesting `personal` works. Any other alias is rejected before a Hub request, including on write tools.
+- An unknown or blank alias stops startup. If the alias is removed while the server runs, calls fail rather than switching accounts.
+
+This restricts which login hfm uses, not which repositories that login can access. Shared organizations remain visible. It does not sandbox local files or other tools the agent can use. Pair it with `--read-only` to disable uploads, downloads and other write tools.
+
+Example configuration for a stdio MCP client:
 
 ```json
 {
   "mcpServers": {
     "hfm": {
       "command": "hfm",
-      "args": ["mcp", "--read-only"]
+      "args": ["mcp", "--read-only", "-a", "personal"]
     }
   }
 }
