@@ -1,4 +1,6 @@
 # hfm — multi-account Hugging Face manager
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-wraithen0-hfm-543775cc/badge.svg)](https://www.tensorblock.co/mcp/servers/github-wraithen0-hfm-543775cc)
+
 
 Choose the Hugging Face account **per command** without switching the default. List work datasets and personal models side by side, or use the same aliases in a local MCP client.
 
