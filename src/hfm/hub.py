@@ -3,10 +3,12 @@
 import shutil
 import tempfile
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
-from .hf_client import HFClient
+from .hf_client import HFClient, HFClientError, _repo_path
 
 REPO_TYPES = ("model", "dataset", "space")
+HUB_ORIGIN = "https://huggingface.co"
 
 
 def whoami(client: HFClient) -> dict:
@@ -19,21 +21,36 @@ def whoami(client: HFClient) -> dict:
     }
 
 
-def list_repos(client: HFClient, repo_type: str = "model") -> list[dict]:
+def list_repos(
+    client: HFClient, repo_type: str = "model", *, allowed_ids: set[str] | None = None
+) -> list[dict]:
     """List repos owned by the account (personal + orgs it belongs to)."""
     user = client.whoami()
     owners = [user["name"]] + [o.get("name") for o in user.get("orgs", [])]
     out: list[dict] = []
-    for owner in owners:
-        for r in client.list_repos(repo_type, author=owner):
-            out.append(
-                {
-                    "id": r.get("id") or r.get("name", ""),
-                    "owner": owner,
-                    "private": r.get("private"),
-                    "last_modified": str(r.get("lastModified") or ""),
-                }
-            )
+    def add(owner: str, repo: dict) -> None:
+        out.append({
+            "id": repo.get("id") or repo.get("name", ""),
+            "owner": owner,
+            "private": repo.get("private"),
+            "last_modified": str(repo.get("lastModified") or ""),
+        })
+
+    if allowed_ids is None:
+        for owner in owners:
+            for repo in client.list_repos(repo_type, author=owner):
+                add(owner, repo)
+    else:
+        # Do not fetch the entire private inventory just to discard it.
+        for repo_id in sorted(allowed_ids):
+            owner = repo_id.split("/", 1)[0]
+            if owner not in owners:
+                continue
+            try:
+                add(owner, client.repo_info(repo_id, repo_type))
+            except HFClientError as exc:
+                if exc.status not in (401, 403, 404):
+                    raise
     return out
 
 
@@ -105,8 +122,25 @@ def _download_file(client: HFClient, repo_id: str, filename: str, repo_type: str
     from .hf_client import REPO_TYPE_PLURAL
 
     plural = REPO_TYPE_PLURAL[repo_type]
-    url = f"https://huggingface.co/{plural}/{repo_id}/resolve/main/{filename}"
-    resp = client.session.get(url, stream=True, timeout=120)
+    path = _repo_path(filename) if client.exact_repos else filename
+    prefix = "" if client.exact_repos and repo_type == "model" else f"{plural}/"
+    url = f"{HUB_ORIGIN}/{prefix}{repo_id}/resolve/main/{path}"
+
+    def check_redirect(response, **kwargs):
+        if not response.is_redirect:
+            return
+        target = urlsplit(urljoin(response.url, response.headers["Location"]))
+        # Signed storage URLs and the Hub's per-repo cache serve file bytes, not repo moves.
+        if target.netloc == urlsplit(HUB_ORIGIN).netloc:
+            if target.path.startswith(f"/api/resolve-cache/{plural}/{repo_id}/"):
+                return
+        elif target.scheme == "https" and (target.hostname or "").endswith((".hf.co", ".huggingface.co")):
+            return
+        response.close()
+        raise PermissionError("Download redirected outside the allowed repository.")
+
+    hooks = {"response": check_redirect} if client.exact_repos else None
+    resp = client.session.get(url, stream=True, timeout=120, hooks=hooks)
     resp.raise_for_status()
 
     out = Path(local_dir) / filename

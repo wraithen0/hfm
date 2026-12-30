@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 from typing import Any
+from urllib.parse import quote
 
 import requests
 
@@ -25,10 +26,17 @@ class HFClientError(RuntimeError):
         self.body = body
 
 
+def _repo_path(path: str) -> str:
+    if "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
+        raise PermissionError("Expected a relative path within the repository.")
+    return quote(path, safe="/")
+
+
 class HFClient:
     def __init__(self, token: str, timeout: int = 60):
         self.token = token
         self.timeout = timeout
+        self.exact_repos = False
         self.session = requests.Session()
         self.session.headers.update({"Authorization": f"Bearer {token}"})
 
@@ -37,7 +45,11 @@ class HFClient:
 
     def _request(self, method: str, path: str, **kwargs) -> Any:
         kwargs.setdefault("timeout", self.timeout)
+        if self.exact_repos:
+            kwargs["allow_redirects"] = False
         resp = self.session.request(method, self._url(path), **kwargs)
+        if self.exact_repos and 300 <= resp.status_code < 400:
+            raise PermissionError("Repository redirects are disabled by this MCP server.")
         if resp.status_code >= 400:
             raise HFClientError(resp.status_code, resp.text)
         if resp.status_code == 204:
@@ -87,7 +99,10 @@ class HFClient:
         self.delete(f"/repos/{repo_id}", params={"repo_type": repo_type})
 
     def repo_info(self, repo_id: str, repo_type: str = "model") -> dict:
-        return self.get(f"/{repo_type}s/{repo_id}")
+        info = self.get(f"/{repo_type}s/{repo_id}")
+        if self.exact_repos and info.get("id") != repo_id:
+            raise PermissionError("Hub returned a different repository.")
+        return info
 
     def move_repo(self, from_id: str, to_id: str, repo_type: str = "model") -> dict:
         return self.post(f"/repos/{from_id}/move", json={"toRepo": to_id, "repoType": repo_type})
@@ -97,6 +112,8 @@ class HFClient:
     def upload_file(self, repo_id: str, local_path: str, path_in_repo: str, repo_type: str = "model") -> str:
         """Upload via the HF upload endpoint (PUT /repos/{type}/{repo}/upload/{path})."""
         plural = REPO_TYPE_PLURAL[repo_type]
+        if self.exact_repos:
+            path_in_repo = _repo_path(path_in_repo)
         with open(local_path, "rb") as f:
             self.put(
                 f"/repos/{plural}/{repo_id}/upload/{path_in_repo}",

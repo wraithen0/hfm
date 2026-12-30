@@ -198,14 +198,20 @@ def secret(
 def run_mcp(
     read_only: bool = typer.Option(False, "--read-only", envvar="HFM_READ_ONLY"),
     account: str = typer.Option(None, "--account", "-a", help="Restrict this server to one linked alias."),
+    allow_repo: list[str] = typer.Option(
+        None, "--allow-repo", metavar="TYPE:OWNER/NAME",
+        help="Allow one exact model, dataset, or space. Repeat for more repositories.",
+    ),
 ):
     """Run the MCP server for agents (stdio)."""
     from .mcp_server import build_server
 
     try:
-        mcp = build_server(read_only=read_only, account=account)
+        mcp = build_server(read_only=read_only, account=account, allow_repo=allow_repo or ())
     except accounts.AuthError as exc:
         raise typer.BadParameter(str(exc), param_hint="--account") from exc
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--allow-repo") from exc
     mcp.run()
 
 

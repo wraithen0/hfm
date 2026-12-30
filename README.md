@@ -109,6 +109,20 @@ Example configuration for a stdio MCP client:
 }
 ```
 
+### Limit the server to specific repositories (0.1.5+)
+
+```sh
+hfm mcp --read-only -a personal \
+  --allow-repo model:username/my-model \
+  --allow-repo dataset:username/my-dataset
+```
+
+Repeat `--allow-repo TYPE:OWNER/NAME` for each `model`, `dataset`, or `space`. Both the type and the full ID must match exactly, including case. Wildcards and malformed entries stop startup. Omit the flag to keep the usual account-wide access.
+
+`list_repos` only looks up allowed repositories of the requested type owned by the account or its organizations. Ask for `repo_type: "dataset"` to list datasets; the default is `model`. Direct requests outside the list fail before the client contacts the Hub. If writes are enabled, the same limits apply to creation, transfers, Space secrets and deletion. Use the current canonical ID: scoped API calls do not follow repository redirects.
+
+The three controls are independent: `-a` selects a login, `--allow-repo` limits repository targets and `--read-only` removes write and download tools. An allowlist does not change account discovery, `whoami`, local filesystem access or the permissions granted to the login. Use narrow Hub permissions too; [fine-grained tokens](https://huggingface.co/docs/hub/security-tokens) are a separate Hub-side control. hfm continues to use its linked OAuth accounts.
+
 ### Tools exposed
 
 `list_accounts`, `whoami`, `list_repos`, `repo_info`; in write mode also `create_repo`, `upload_file`, `upload_folder`, `download_repo`, `set_space_secret`.
