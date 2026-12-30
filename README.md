@@ -1,5 +1,7 @@
 # hfm — multi-account Hugging Face manager
 
+<!-- mcp-name: io.github.wraithen0/hfm -->
+
 Choose the Hugging Face account **per command** without switching the default. List work datasets and personal models side by side, or use the same aliases in a local MCP client.
 
 ```sh
@@ -16,13 +18,13 @@ Use the [official `hf` CLI](https://huggingface.co/docs/huggingface_hub/en/guide
 Use Python 3.10 or newer. With [uv](https://docs.astral.sh/uv/), run it once without a permanent install:
 
 ```sh
-uvx --from https://github.com/wraithen0/hfm/releases/download/v0.1.3/hfm-0.1.3-py3-none-any.whl hfm account list
+uvx hfm account list
 ```
 
 For a standalone command, use [pipx](https://pipx.pypa.io/stable/installation/):
 
 ```sh
-pipx install https://github.com/wraithen0/hfm/releases/download/v0.1.3/hfm-0.1.3-py3-none-any.whl
+pipx install hfm
 hfm account list
 hfm repos list --help
 ```

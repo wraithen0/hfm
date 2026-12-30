@@ -1,0 +1,24 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.wraithen0/hfm",
+  "title": "hfm — Hugging Face account manager",
+  "description": "Inspect Hugging Face models, datasets and Spaces by alias without switching logins.",
+  "repository": {
+    "url": "https://github.com/wraithen0/hfm",
+    "source": "github"
+  },
+  "websiteUrl": "https://pulseonix.xyz/projects/hfm/",
+  "version": "0.1.4",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "hfm",
+      "version": "0.1.4",
+      "transport": { "type": "stdio" },
+      "packageArguments": [
+        { "type": "positional", "value": "mcp" },
+        { "type": "positional", "value": "--read-only" }
+      ]
+    }
+  ]
+}
